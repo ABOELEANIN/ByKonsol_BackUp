@@ -10,5 +10,5 @@ passphrase protects them. Never commit or upload anything here that is not encry
 - **Secrets it needs:** listed at the top of `.github/workflows/db-backup.yml`.
 
 Open a backup: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 2000000 -in <file>.tgz.enc | tar -xz`
-(it asks for the passphrase), then restore `full.dump` with `pg_restore` into an empty PostgreSQL 17 database,
+(it asks for the passphrase), then restore `full.dump` with `pg_restore --no-owner --no-privileges` into an empty PostgreSQL 17 database,
 never over the live one.
