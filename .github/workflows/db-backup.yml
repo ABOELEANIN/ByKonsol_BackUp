@@ -1,10 +1,9 @@
-# Nightly encrypted backup of the database, taken here because Actions minutes are free in a public repository.
-# The encrypted file is stored as a release of a PRIVATE repository. This repository, its logs and its
-# artifacts are public: never print table contents or client output here, never use upload-artifact here.
+# Nightly encrypted backup of the database.
+# This repository is PUBLIC: anyone can download the files, so BACKUP_PASSPHRASE is their only protection.
+# Store nothing here that is not encrypted, and never print table contents or client output to the log.
 #
 # Secrets: SUPABASE_DB_URL    session pooler address, port 5432
-#          BACKUP_PASSPHRASE  the file is useless without it, so keep a copy outside GitHub
-#          BACKUP_REPO_TOKEN  fine-grained token, Contents read and write, on the backup repository only
+#          BACKUP_PASSPHRASE  long random text, at least 24 characters; keep a copy outside GitHub
 name: Database backup
 
 on:
@@ -13,6 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
+  contents: write # stores and removes the releases
   actions: write # only for the step "Keep the schedule on"
 
 concurrency:
@@ -20,7 +20,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  STORE: ABOELEANIN/bykonsol-db-backup
+  STORE: ${{ github.repository }}
+  ITER: 2000000 # key derivation rounds: makes guessing the passphrase slow
   PG: /usr/lib/postgresql/17/bin
 
 jobs:
@@ -32,18 +33,15 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Check the secrets and the private store
+      - name: Check the secrets
         env:
           DB: ${{ secrets.SUPABASE_DB_URL }}
           PASS: ${{ secrets.BACKUP_PASSPHRASE }}
-          GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
         run: |
           set -euo pipefail
-          for name in DB PASS GH_TOKEN; do
-            [ -n "${!name}" ] || { echo "::error::A secret is missing ($name)"; exit 1; }
-          done
-          private=$(gh api "repos/$STORE" --jq .private 2>/dev/null) || { echo "::error::The token cannot open the backup repository"; exit 1; }
-          [ "$private" = true ] || { echo "::error::The backup repository is not private, nothing was stored"; exit 1; }
+          [ -n "$DB" ] || { echo "::error::The secret SUPABASE_DB_URL is missing"; exit 1; }
+          [ -n "$PASS" ] || { echo "::error::The secret BACKUP_PASSPHRASE is missing"; exit 1; }
+          [ "${#PASS}" -ge 24 ] || { echo "::error::BACKUP_PASSPHRASE is too short for public files: use 24 characters or more"; exit 1; }
 
       - name: Install the PostgreSQL 17 client
         run: |
@@ -72,13 +70,13 @@ jobs:
           step 'Row estimates' "$PG/psql" "$DB" -At -o "$D/row_estimates.txt" -c "select n.nspname||'.'||c.relname||'|'||c.reltuples::bigint from pg_class c join pg_namespace n on n.oid=c.relnamespace where c.relkind='r' and n.nspname not in ('pg_catalog','information_schema') order by 1"
           step 'Table of contents' "$PG/pg_restore" -l -f "$D/toc.txt" "$D/full.dump"
           F="bykonsol_$D.tgz.enc"
-          tar -cz "$D" | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:PASS -out "$F"
+          tar -cz "$D" | openssl enc -aes-256-cbc -pbkdf2 -iter "$ITER" -salt -pass env:PASS -out "$F"
           sha256sum "$F" > "$F.sha256"
           rm -rf "$D" err.txt
 
-      - name: Store in the private repository
+      - name: Store as a release
         env:
-          GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd work
@@ -89,14 +87,14 @@ jobs:
       - name: Read it back and check it opens
         env:
           PASS: ${{ secrets.BACKUP_PASSPHRASE }}
-          GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
           cd work
           gh release download "db-$D" --repo "$STORE"
           sha256sum --status -c "bykonsol_$D.tgz.enc.sha256"
-          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:PASS -in "bykonsol_$D.tgz.enc" | tar -xz
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -pass env:PASS -in "bykonsol_$D.tgz.enc" | tar -xz
           # Reads every row of the dump, so a cut or damaged file fails here.
           "$PG/pg_restore" -f /dev/null "$D/full.dump" 2> /dev/null || { echo "::error::The stored dump cannot be read"; exit 1; }
           tables=$(grep -c 'TABLE DATA' "$D/toc.txt")
@@ -118,7 +116,7 @@ jobs:
       # 14 days of backups, and for a year the first one of each month.
       - name: Remove old backups
         env:
-          GH_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           day=$(date -u -d '14 days ago' +%Y%m%d)
