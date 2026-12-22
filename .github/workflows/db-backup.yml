@@ -65,8 +65,10 @@ jobs:
           cd work
           # Error text can quote the address or a row, so only the step that failed is named.
           step() { local what=$1; shift; "$@" 2> err.txt || { echo "::error::$what failed"; exit 1; }; }
-          step 'Full dump' "$PG/pg_dump" "$DB" -Fc --no-owner --no-privileges -f "$D/full.dump"
-          step 'Structure dump' "$PG/pg_dump" "$DB" --schema-only --no-owner -f "$D/schema.sql"
+          step 'Full dump' "$PG/pg_dump" "$DB" -Fc --no-owner -f "$D/full.dump"
+          # From the file, not from the database: asking the database a second time doubled the run time.
+          step 'Structure file' "$PG/pg_restore" --schema-only --no-owner -f "$D/schema.sql" "$D/full.dump"
+          [ "$(grep -c '^CREATE FUNCTION' "$D/schema.sql")" -ge 300 ] || { echo "::error::The structure file is not complete"; exit 1; }
           step 'Row estimates' "$PG/psql" "$DB" -At -o "$D/row_estimates.txt" -c "select n.nspname||'.'||c.relname||'|'||c.reltuples::bigint from pg_class c join pg_namespace n on n.oid=c.relnamespace where c.relkind='r' and n.nspname not in ('pg_catalog','information_schema') order by 1"
           step 'Table of contents' "$PG/pg_restore" -l -f "$D/toc.txt" "$D/full.dump"
           F="bykonsol_$D.tgz.enc"
