@@ -1,0 +1,50 @@
+# Applies merged migrations of ABOELEANIN/ByKonsol to the live database, without anybody confirming each one by hand.
+# It is here because this repository already has the database address (owner, 23 Dec 2026).
+# How threads use it: docs/deploy-lanes.md in ByKonsol, "Database change". All checks are in scripts/db/apply-live.mjs there.
+#
+# This log is PUBLIC: never print the address, table contents or the text of an error.
+# Secret: SUPABASE_DB_URL  session pooler address, port 5432
+name: Database change
+
+on:
+  workflow_dispatch:
+    inputs:
+      files:
+        description: "Files of supabase/migrations on main, separated by spaces, in order"
+        required: true
+      thread:
+        description: "Thread that holds the DB lane, written as in ops.fn_lane_take"
+        required: true
+      owner_yes:
+        description: "Only when a file deletes data: id of the owner's message that allows it (cmsg_...)"
+        required: false
+
+run-name: "Database change: ${{ inputs.files }}"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: db-change
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    # only the owner's account, and only this file as it is on main
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Get the merged migrations
+        uses: actions/checkout@v4
+        with:
+          repository: ABOELEANIN/ByKonsol
+          ref: main
+          persist-credentials: false
+      - name: Apply them to the live database
+        env:
+          DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          FILES: ${{ inputs.files }}
+          THREAD: ${{ inputs.thread }}
+          OWNER_YES: ${{ inputs.owner_yes }}
+        run: node scripts/db/apply-live.mjs
