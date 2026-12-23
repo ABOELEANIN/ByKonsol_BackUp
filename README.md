@@ -3,7 +3,7 @@
 Nightly encrypted backup of the database. This repository is public: anyone can download the files, and only the
 passphrase protects them. Never commit or upload anything here that is not encrypted.
 
-- **When:** every night at 00:30 UTC, and with "Run workflow" on the Actions tab.
+- **When:** every night between 00:23 and 05:23 UTC (the first try that GitHub starts), and with "Run workflow" on the Actions tab.
 - **Where:** each backup is a release with an encrypted file (AES-256). Every backup is downloaded again, decrypted and
   read to the end before the run counts as good.
 - **How long:** 14 days, and the first backup of each month for a year.

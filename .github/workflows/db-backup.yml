@@ -8,7 +8,9 @@ name: Database backup
 
 on:
   schedule:
-    - cron: '30 0 * * *' # 02:30 Cairo in winter, 03:30 in summer
+    # GitHub starts scheduled runs late or drops them, so there are six tries a night (02:23 to 07:23 Cairo in winter).
+    # The first one that starts makes the backup, the others stop at once.
+    - cron: '23 0-5 * * *'
   workflow_dispatch:
 
 permissions:
@@ -25,8 +27,30 @@ env:
   PG: /usr/lib/postgresql/17/bin
 
 jobs:
-  backup:
+  due:
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - name: Is a backup needed?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            since=$(date -u -d '8 hours ago' +%Y%m%d_%H%M)
+            last=$(gh api "repos/$STORE/releases?per_page=30" --jq '[.[].tag_name | select(test("^db-[0-9]{8}_[0-9]{4}$"))] | max // ""') || last=
+            if [[ "${last#db-}" > "$since" ]]; then run=false; echo "::notice::The backup ${last#db-} is less than 8 hours old, nothing to do"; fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  backup:
+    needs: due
+    if: needs.due.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
