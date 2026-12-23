@@ -1,0 +1,80 @@
+# Proves that the newest backup can be restored, and how long that takes. Once a month, and by hand on the Actions tab.
+# It restores into an empty PostgreSQL 17 on the runner, which disappears with it. The live database is not touched.
+#
+# This log is PUBLIC: never print table contents or the text of an error (restore-check.sh keeps to that).
+# Secret: BACKUP_PASSPHRASE
+name: Restore drill
+
+on:
+  schedule:
+    - cron: '37 7 2 * *' # the 2nd of the month: after the backup that is kept for a year
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restore-drill
+  cancel-in-progress: false
+
+jobs:
+  drill:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60 # the goal: back within an hour
+    services:
+      pg:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: drill
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      PGPASSWORD: drill
+      ITER: 2000000
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Start the clock
+        run: echo "START=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the PostgreSQL 17 client
+        run: |
+          set -euo pipefail
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-client-17 > /dev/null
+      - name: Get the newest backup and open it
+        env:
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir work && cd work
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[].tag_name | select(test("^db-[0-9]{8}_[0-9]{4}$"))] | max')
+          D=${tag#db-}
+          echo "D=$D" >> "$GITHUB_ENV"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY"
+          sha256sum --status -c "bykonsol_$D.tgz.enc.sha256"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -pass env:PASS -in "bykonsol_$D.tgz.enc" | tar -xz
+      - name: Restore and compare
+        run: bash restore-check.sh "work/$D" postgres
+      - name: Say how long it took
+        run: |
+          set -euo pipefail
+          s=$(($(date +%s) - START))
+          time="$((s / 60)) min $((s % 60)) s"
+          { echo "## Backup $D restored in $time"; echo; cat "work/$D/result.md"; } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Restored::Backup $D: opened, restored and compared in $time"
+      - name: Delete plain files
+        if: always()
+        run: rm -rf work

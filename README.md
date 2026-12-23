@@ -11,7 +11,10 @@ passphrase protects them. Never commit or upload anything here that is not encry
 
 Open a backup: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 2000000 -in <file>.tgz.enc | tar -xz`
 (it asks for the passphrase), then restore `full.dump` with `pg_restore --no-owner --no-privileges` into an empty PostgreSQL 17 database,
-never over the live one.
+never over the live one. `restore-check.sh` does that and compares the result with the backup.
+
+**Practice:** `.github/workflows/restore-drill.yml` does all of it once a month in a database that is thrown away, and says how
+long it took. It can be started by hand on the Actions tab.
 
 ## Database changes
 
