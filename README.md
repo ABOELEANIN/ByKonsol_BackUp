@@ -12,3 +12,8 @@ passphrase protects them. Never commit or upload anything here that is not encry
 Open a backup: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 2000000 -in <file>.tgz.enc | tar -xz`
 (it asks for the passphrase), then restore `full.dump` with `pg_restore --no-owner --no-privileges` into an empty PostgreSQL 17 database,
 never over the live one.
+
+## Database changes
+
+`.github/workflows/db-change.yml` applies merged migrations of [ByKonsol](https://github.com/ABOELEANIN/ByKonsol) to the live
+database with the same `SUPABASE_DB_URL`. Only the owner's account can start it. How: `docs/deploy-lanes.md` in that repository.
