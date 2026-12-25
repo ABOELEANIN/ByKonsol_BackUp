@@ -15,7 +15,8 @@ never over the live one. `restore-check.sh` does that and compares the result wi
 
 **Between two backups:** `.github/workflows/db-changes.yml` asks every ten minutes which tables were written to since the backup,
 and adds an encrypted file with these tables and the new lines of the history to the release of the backup, all read at one single
-moment. GitHub starts such runs late or drops some, so look at the times of the files to know how much could be lost. After a
+moment. GitHub starts scheduled runs late or drops them, so each run starts the next one after ten minutes: that needs the wait timer
+of 10 minutes on the environment `ten-minutes` (Settings, Environments). Look at the times of the files to know how much could be lost. After a
 change of the structure a full backup starts by itself. `changes-apply.sh` brings a restored backup forward with the newest file and
 compares the contents of every table with the original.
 
