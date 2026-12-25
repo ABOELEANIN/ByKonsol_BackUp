@@ -15,9 +15,6 @@ on:
       thread:
         description: "Thread that holds the DB lane, written as in ops.fn_lane_take"
         required: true
-      owner_yes:
-        description: "Only when a file deletes data: id of the owner's message that allows it (cmsg_...)"
-        required: false
 
 run-name: "Database change: ${{ inputs.files }}"
 
@@ -46,5 +43,4 @@ jobs:
           DB_URL: ${{ secrets.SUPABASE_DB_URL }}
           FILES: ${{ inputs.files }}
           THREAD: ${{ inputs.thread }}
-          OWNER_YES: ${{ inputs.owner_yes }}
         run: node scripts/db/apply-live.mjs
