@@ -1,6 +1,8 @@
 # Between two backups: copies every table that was written to since the last full backup, every ten minutes.
 # With the full backup this brings the database back to the moment of the newest copy (changes-apply.sh, restore-drill.yml).
-# GitHub starts scheduled runs late or drops them, so the minutes between two copies are measured, not promised.
+# GitHub starts scheduled runs late or drops them, so each run starts the next one: its last job waits ten minutes in the environment
+# "ten-minutes" (Settings > Environments, wait timer 10; a waiting job uses no computer). The schedule only starts the chain again
+# when it broke. Without the wait timer nothing is chained and only the schedule is left.
 # This repository is PUBLIC: anyone can download the files, BACKUP_PASSPHRASE is their only protection. Never print contents.
 #
 # Secrets: SUPABASE_DB_URL, BACKUP_PASSPHRASE (see db-backup.yml)
@@ -29,6 +31,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      done: ${{ steps.done.outputs.at }}
     defaults:
       run:
         shell: bash
@@ -82,3 +86,26 @@ jobs:
       - name: Delete plain files
         if: always()
         run: rm -rf work
+      - name: Write down when it was done
+        id: done
+        if: always()
+        run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+  again:
+    needs: copy
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: ten-minutes
+    steps:
+      - name: Start the next copy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DONE: ${{ needs.copy.outputs.done }}
+        run: |
+          set -euo pipefail
+          if [ $(($(date +%s) - ${DONE:-$(date +%s)})) -lt 480 ]; then
+            echo "::notice title=No chain::The environment ten-minutes has no wait timer of 10 minutes, so only the schedule starts the next copy"
+            exit 0
+          fi
+          gh workflow run db-changes.yml --repo "$GITHUB_REPOSITORY" --ref main
