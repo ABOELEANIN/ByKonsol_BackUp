@@ -57,6 +57,9 @@ jobs:
       run:
         shell: bash
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check the secrets
         env:
           DB: ${{ secrets.SUPABASE_DB_URL }}
@@ -87,6 +90,8 @@ jobs:
           echo "D=$D" >> "$GITHUB_ENV"
           mkdir -p "work/$D"
           cd work
+          # Before the dump: what is written while it runs then counts as changed since (see db-changes.yml).
+          bash ../changes-take.sh base "$D/base"
           # Error text can quote the address or a row, so only the step that failed is named.
           step() { local what=$1; shift; "$@" 2> err.txt || { echo "::error::$what failed"; exit 1; }; }
           step 'Full dump' "$PG/pg_dump" "$DB" -Fc --no-owner -f "$D/full.dump"
@@ -98,6 +103,7 @@ jobs:
           F="bykonsol_$D.tgz.enc"
           tar -cz "$D" | openssl enc -aes-256-cbc -pbkdf2 -iter "$ITER" -salt -pass env:PASS -out "$F"
           sha256sum "$F" > "$F.sha256"
+          tar -cz -C "$D" base | openssl enc -aes-256-cbc -pbkdf2 -iter "$ITER" -salt -pass env:PASS -out "base_$D.tgz.enc"
           rm -rf "$D" err.txt
 
       - name: Store as a release
@@ -106,7 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           cd work
-          gh release create "db-$D" "bykonsol_$D.tgz.enc" "bykonsol_$D.tgz.enc.sha256" --repo "$STORE" \
+          gh release create "db-$D" "bykonsol_$D.tgz.enc" "bykonsol_$D.tgz.enc.sha256" "base_$D.tgz.enc" --repo "$STORE" \
             --title "Database backup $D UTC" --notes "Run $GITHUB_RUN_ID" > /dev/null
           rm -f ./*
 

@@ -13,6 +13,12 @@ Open a backup: `openssl enc -d -aes-256-cbc -pbkdf2 -iter 2000000 -in <file>.tgz
 (it asks for the passphrase), then restore `full.dump` with `pg_restore --no-owner --no-privileges` into an empty PostgreSQL 17 database,
 never over the live one. `restore-check.sh` does that and compares the result with the backup.
 
+**Between two backups:** `.github/workflows/db-changes.yml` asks every ten minutes which tables were written to since the backup,
+and adds an encrypted file with these tables and the new lines of the history to the release of the backup, all read at one single
+moment. GitHub starts such runs late or drops some, so look at the times of the files to know how much could be lost. After a
+change of the structure a full backup starts by itself. `changes-apply.sh` brings a restored backup forward with the newest file and
+compares the contents of every table with the original.
+
 **Practice:** `.github/workflows/restore-drill.yml` does all of it once a month in a database that is thrown away, and says how
 long it took. It can be started by hand on the Actions tab.
 

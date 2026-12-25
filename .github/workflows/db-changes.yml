@@ -1,0 +1,84 @@
+# Between two backups: copies every table that was written to since the last full backup, every ten minutes.
+# With the full backup this brings the database back to the moment of the newest copy (changes-apply.sh, restore-drill.yml).
+# GitHub starts scheduled runs late or drops them, so the minutes between two copies are measured, not promised.
+# This repository is PUBLIC: anyone can download the files, BACKUP_PASSPHRASE is their only protection. Never print contents.
+#
+# Secrets: SUPABASE_DB_URL, BACKUP_PASSPHRASE (see db-backup.yml)
+name: Changes since the backup
+
+on:
+  schedule:
+    - cron: '3-59/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write # adds the file to the release of the backup
+  actions: write # starts a full backup when the structure changed
+
+concurrency:
+  group: db-changes
+  cancel-in-progress: false
+
+env:
+  STORE: ${{ github.repository }}
+  ITER: 2000000
+  PG: /usr/lib/postgresql/17/bin
+
+jobs:
+  copy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the PostgreSQL 17 client
+        run: |
+          set -euo pipefail
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq -o Dir::Etc::sourcelist=sources.list.d/pgdg.list -o Dir::Etc::sourceparts=-
+          sudo apt-get install -y -qq postgresql-client-17 > /dev/null
+      - name: Copy what changed, encrypt and store
+        env:
+          DB: ${{ secrets.SUPABASE_DB_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [ "${#PASS}" -ge 24 ] || { echo "::error::BACKUP_PASSPHRASE is missing or too short"; exit 1; }
+          full() { echo "::notice::$1: a full backup starts"; gh workflow run db-backup.yml --repo "$STORE" --ref main; exit 0; }
+          mkdir -p work && cd work
+          D=$(gh api "repos/$STORE/releases?per_page=30" --jq '[.[].tag_name | select(test("^db-[0-9]{8}_[0-9]{4}$"))] | max // ""')
+          D=${D#db-}
+          gh release download "db-$D" --repo "$STORE" --pattern "base_$D.tgz.enc" 2> /dev/null || full "The newest backup has no list to compare with"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -pass env:PASS -in "base_$D.tgz.enc" | tar -xz
+          code=0
+          bash ../changes-take.sh take base changes || code=$?
+          [ "$code" != 3 ] || full "The structure changed"
+          [ "$code" = 0 ] || exit "$code"
+          F="changes_$(date -u -d "$(cat changes/moment.txt)" +%Y%m%d_%H%M).tgz.enc"
+          tar -cz changes | openssl enc -aes-256-cbc -pbkdf2 -iter "$ITER" -salt -pass env:PASS -out "$F"
+          gh release upload "db-$D" "$F" --repo "$STORE" --clobber
+          size=$(stat -c %s "$F")
+          # Read back: a file that does not open is no copy.
+          rm -rf changes "$F"
+          gh release download "db-$D" --repo "$STORE" --pattern "$F"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -pass env:PASS -in "$F" | tar -xz
+          [ ! -s changes/tables.txt ] || "$PG/pg_restore" -f /dev/null changes/tables.dump 2> /dev/null || { echo "::error::The stored copy cannot be read"; exit 1; }
+          echo "::notice title=Changes stored::$(wc -l < changes/tables.txt) tables, $((size / 1024)) KB encrypted, read back and checked"
+      # GitHub switches a schedule off after 60 days without activity in a public repository.
+      - name: Keep the schedule on
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/db-changes.yml/enable" > /dev/null
+      - name: Delete plain files
+        if: always()
+        run: rm -rf work
