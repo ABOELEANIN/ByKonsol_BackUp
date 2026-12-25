@@ -63,7 +63,7 @@ jobs:
           tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[].tag_name | select(test("^db-[0-9]{8}_[0-9]{4}$"))] | max')
           D=${tag#db-}
           echo "D=$D" >> "$GITHUB_ENV"
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "bykonsol_$D.*"
           sha256sum --status -c "bykonsol_$D.tgz.enc.sha256"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -pass env:PASS -in "bykonsol_$D.tgz.enc" | tar -xz
       - name: Restore and compare
