@@ -68,12 +68,29 @@ jobs:
           openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -pass env:PASS -in "bykonsol_$D.tgz.enc" | tar -xz
       - name: Restore and compare
         run: bash restore-check.sh "work/$D" postgres
+      # The backup is up to a day old. The newest copy of the changes brings it forward.
+      - name: Bring it forward to the newest copy of the changes
+        env:
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          cd work
+          name=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/db-$D" --jq '[.assets[].name | select(test("^changes_[0-9]{8}_[0-9]{4}[.]tgz[.]enc$"))] | max // ""')
+          [ -n "$name" ] || { echo "::error::There is no copy of the changes since the backup $D"; exit 1; }
+          gh release download "db-$D" --repo "$GITHUB_REPOSITORY" --pattern "$name"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -pass env:PASS -in "$name" | tar -xz
+          bash ../changes-apply.sh changes postgres
+          minutes=$((($(date +%s) - $(date -d "$(cat changes/moment.txt)" +%s)) / 60))
+          cat changes/result.md >> "$D/result.md"
+          echo "::notice title=Work that would be lost::The newest copy was taken $minutes minutes before it was restored"
       - name: Say how long it took
         run: |
           set -euo pipefail
           s=$(($(date +%s) - START))
           time="$((s / 60)) min $((s % 60)) s"
-          { echo "## Backup $D restored in $time"; echo; cat "work/$D/result.md"; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "## Backup $D and the changes since restored in $time"; echo; cat "work/$D/result.md"; } >> "$GITHUB_STEP_SUMMARY"
           echo "::notice title=Restored::Backup $D: opened, restored and compared in $time"
       - name: Delete plain files
         if: always()
