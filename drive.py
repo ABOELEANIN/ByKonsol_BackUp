@@ -6,6 +6,7 @@
   drive.py put <tag> <file>...       stores files; a new backup gets its name only when every file is there
   drive.py get <tag> <pattern>...    downloads the files that match into the current folder
   drive.py drop <tag>                removes one backup for good
+  drive.py tidy                      removes what was left half stored more than a day ago
   drive.py used                      bytes used by everything in the shared drive
 
 There is no key or password: GitHub vouches for this workflow and Google answers with a pass for one hour (google-setup.sh).
@@ -168,8 +169,15 @@ def drop(tag):
         drive('DELETE', '/drive/v3/files/' + folder)
 
 
+def tidy():
+    day = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 86400))
+    for f in listed(f"mimeType='{FOLDER}' and '{CONF['drive']}' in parents and name contains 'making' and createdTime < '{day}'"):
+        if f['name'].startswith('making db-'):
+            drive('DELETE', '/drive/v3/files/' + f['id'])
+
+
 def main(args):
-    if not args or args[0] not in ('tags', 'files', 'put', 'get', 'drop', 'used'):
+    if not args or args[0] not in ('tags', 'files', 'put', 'get', 'drop', 'tidy', 'used'):
         sys.exit(__doc__)
     with open(os.environ.get('DRIVE_CONF', os.path.join(HERE, 'drive.json'))) as f:
         CONF.update(json.load(f))
@@ -182,7 +190,7 @@ def main(args):
     elif what == 'used':
         print(sum(int(f.get('size', 0)) for f in listed(f"mimeType!='{FOLDER}'", 'size')))
     else:
-        {'put': put, 'get': get, 'drop': drop}[what](*rest)
+        {'put': put, 'get': get, 'drop': drop, 'tidy': tidy}[what](*rest)
 
 
 if __name__ == '__main__':

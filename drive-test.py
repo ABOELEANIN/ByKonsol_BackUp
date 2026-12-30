@@ -44,7 +44,7 @@ class Drive(http.server.BaseHTTPRequestHandler):
             return self.say(204)
         if i: return self.say(200, F[i]['data'])
         parent = re.search(r"'(\w+)' in parents", q['q']); folder = "mimeType='" in q['q']; files = "mimeType!=" in q['q']
-        out = [f for f in F.values() if (not parent or parent[1] in f['parents']) and (not folder or 'data' not in f) and (not files or 'data' in f)]
+        out = [f for f in F.values() if (not parent or parent[1] in f['parents']) and (not folder or 'data' not in f) and (not files or 'data' in f) and ('making' not in q['q'] or f['name'].startswith('making'))]
         at = int(q.get('pageToken', 0)); page = out[at:at + 2]
         self.say(200, {'files': [{'id': f['id'], 'name': f['name'], **({'size': str(len(f['data'])), 'md5Checksum': hashlib.md5(f['data']).hexdigest()} if 'data' in f else {})} for f in page],
                        **({'nextPageToken': str(at + 2)} if at + 2 < len(out) else {})})
@@ -85,6 +85,7 @@ os.chdir('..')
 assert run('used') == [str(5 + 7 + 5 + 5 + 5)]
 S['damage'] = True; run('put', 'db-20261231_0100', 'one', ok=False); S['damage'] = False
 assert 'db-20261231_0100' not in run('tags')                      # half stored: nobody sees it as a backup
+run('tidy'); assert not [f for f in S['files'].values() if f['name'].startswith('making')]
 run('drop', 'db-20261228_0100'); assert run('tags') == ['db-20261229_0100', 'db-20261230_0100']
 run('drop', "x' or name='y", ok=False)
 env['DRIVE_TOKEN'] = 'wrong'; run('tags', ok=False)
