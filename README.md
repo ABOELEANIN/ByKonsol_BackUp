@@ -8,6 +8,8 @@ organization can open. This repository holds the jobs and is public: never commi
   again, decrypted and read to the end before the run counts as good.
 - **How long:** 14 days, and the first backup of each month for a year.
 - **Space:** from 40 GB on the owner gets an e-mail, at most one a week.
+- **Uploaded files:** once a day `files-copy.sh` stores what people uploaded in the app, encrypted, in a folder `files-<date>_<time>`, for 30 days.
+  Its key lives as long as the run. The app repository says how to put the files back (`scripts/files-copy/restore.mjs`).
 - **Secrets it needs:** listed at the top of `.github/workflows/db-backup.yml`.
 - **Access to Google Drive:** no key and no password. Google trusts the workflows on `main` of this repository (`google-setup.sh`, run once);
   `drive.json` says where the files go; `drive.py` is the tool, `python3 drive-test.py` tries it.

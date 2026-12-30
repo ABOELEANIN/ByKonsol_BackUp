@@ -171,3 +171,10 @@ jobs:
           answer=$("$PG/psql" "$DB" -X -At -v ON_ERROR_STOP=1 -c "select audit.fn_backup_space($used)" 2> /dev/null) \
             || { echo "::error::The space of the backups could not be told to the database"; exit 1; }
           echo "::notice title=Space in Google Drive::$((used / 1024 / 1024)) MB, $answer"
+
+      # Once a day the files that people uploaded in the app, which are not part of the database.
+      - name: Copy the uploaded files
+        env:
+          DB: ${{ secrets.SUPABASE_DB_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: bash files-copy.sh

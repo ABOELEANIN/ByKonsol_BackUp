@@ -87,6 +87,8 @@ S['damage'] = True; run('put', 'db-20261231_0100', 'one', ok=False); S['damage']
 assert 'db-20261231_0100' not in run('tags')                      # half stored: nobody sees it as a backup
 run('tidy'); assert not [f for f in S['files'].values() if f['name'].startswith('making')]
 run('drop', 'db-20261228_0100'); assert run('tags') == ['db-20261229_0100', 'db-20261230_0100']
+run('put', 'files-20261230_0200', 'one'); assert run('tags', 'files') == ['files-20261230_0200']
+assert run('tags') == ['db-20261229_0100', 'db-20261230_0100']  # a copy of the uploaded files is no backup of the database
 run('drop', "x' or name='y", ok=False)
 env['DRIVE_TOKEN'] = 'wrong'; run('tags', ok=False)
 print('drive.py: everything as expected')
