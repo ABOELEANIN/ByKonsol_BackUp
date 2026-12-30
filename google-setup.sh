@@ -9,7 +9,17 @@ set -euo pipefail
 REPO_ID=1506919631 # ABOELEANIN/ByKonsol_BackUp: the number stays, a name can be taken by somebody else
 NAME='MyLogistics backups'
 say() { printf '\n%s\n' "$*"; }
-again() { local n; for n in 1 2 3 4 5 6; do "$@" && return 0; sleep 10; done; return 1; } # a new account needs a moment to be known
+# Google needs up to some minutes until a new project, account or right is known everywhere
+again() {
+  local n out
+  for n in $(seq 1 20); do
+    out=$("$@" 2>&1) && return 0
+    echo "Google is not ready yet, trying again in 15 seconds ($n of 20)"
+    sleep 15
+  done
+  printf '%s\n' "$out"
+  return 1
+}
 
 command -v gcloud > /dev/null || { echo 'Run this in Google Cloud Shell: https://shell.cloud.google.com'; exit 1; }
 say "Signed in as $(gcloud config get-value account 2> /dev/null)"
@@ -29,6 +39,8 @@ gcloud iam service-accounts describe "$A" --project "$P" > /dev/null 2>&1 \
   || again gcloud iam service-accounts create backup --display-name='MyLogistics backup' --project "$P" --quiet
 
 say '3 of 3: only the workflows of the backup repository may use it'
+ME=$(gcloud config get-value account 2> /dev/null)
+again gcloud projects add-iam-policy-binding "$P" --member="user:$ME" --role=roles/iam.workloadIdentityPoolAdmin --condition=None --quiet
 gcloud iam workload-identity-pools describe github --location=global --project "$P" > /dev/null 2>&1 \
   || again gcloud iam workload-identity-pools create github --location=global --display-name=GitHub --project "$P" --quiet
 gcloud iam workload-identity-pools providers describe backup --workload-identity-pool=github --location=global --project "$P" > /dev/null 2>&1 \
@@ -37,7 +49,7 @@ gcloud iam workload-identity-pools providers describe backup --workload-identity
     --attribute-mapping='google.subject=assertion.repository_id,attribute.repository_id=assertion.repository_id' \
     --attribute-condition="assertion.repository_id == '$REPO_ID' && assertion.ref == 'refs/heads/main' && assertion.event_name in ['schedule', 'workflow_dispatch']"
 again gcloud iam service-accounts add-iam-policy-binding "$A" --project "$P" --quiet --role=roles/iam.workloadIdentityUser \
-  --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github/attribute.repository_id/$REPO_ID" > /dev/null
+  --member="principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github/attribute.repository_id/$REPO_ID"
 
 cat << T
 
