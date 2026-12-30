@@ -1,0 +1,31 @@
+# Is a folder in the shared drive complete? Compares the fingerprints (MD5) of its files with a list. Says only numbers.
+name: Compare a folder in Google Drive
+
+on:
+  workflow_dispatch:
+    inputs:
+      folder:
+        description: Id of the folder in the shared drive
+        required: true
+      md5:
+        description: The fingerprints that must be there, with a space between them
+        required: true
+
+permissions:
+  contents: read
+  id-token: write # GitHub vouches for this workflow at Google (drive.py)
+
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare
+        env:
+          FOLDER: ${{ inputs.folder }}
+          WANTED: ${{ inputs.md5 }}
+        run: python3 drive.py compare "$FOLDER" $WANTED
