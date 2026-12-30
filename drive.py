@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Keeps the encrypted backups in a shared drive of Google Drive: one folder per full backup, named db-YYYYMMDD_HHMM.
+"""Keeps the encrypted backups in a shared drive of Google Drive: one folder per full backup, named db-YYYYMMDD_HHMM,
+and one per copy of the uploaded files, named files-YYYYMMDD_HHMM.
 
-  drive.py tags                      the names of all backups, oldest first
+  drive.py tags [files]              the names of all backups (or of the copies of the uploaded files), oldest first
   drive.py files <tag>               the names of the files of one backup
   drive.py put <tag> <file>...       stores files; a new backup gets its name only when every file is there
   drive.py get <tag> <pattern>...    downloads the files that match into the current folder
@@ -17,7 +18,7 @@ import fnmatch, hashlib, json, os, re, sys, time, urllib.error, urllib.parse, ur
 HERE = os.path.dirname(os.path.abspath(__file__))
 API = os.environ.get('DRIVE_API', 'https://www.googleapis.com')
 FOLDER = 'application/vnd.google-apps.folder'
-TAG = re.compile(r'^db-\d{8}_\d{4}$')
+TAG = re.compile(r'^(db|files)-\d{8}_\d{4}$')
 CONF = {}
 _pass = {'text': None, 'at': 0.0}
 
@@ -172,7 +173,7 @@ def drop(tag):
 def tidy():
     day = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() - 86400))
     for f in listed(f"mimeType='{FOLDER}' and '{CONF['drive']}' in parents and name contains 'making' and createdTime < '{day}'"):
-        if f['name'].startswith('making db-'):
+        if TAG.match(f['name'].removeprefix('making ')) and f['name'].startswith('making '):
             drive('DELETE', '/drive/v3/files/' + f['id'])
 
 
@@ -183,7 +184,7 @@ def main(args):
         CONF.update(json.load(f))
     what, rest = args[0], args[1:]
     if what == 'tags':
-        print(*sorted(folders()), sep='\n')
+        print(*sorted(t for t in folders() if t.startswith((rest[0] if rest else 'db') + '-')), sep='\n')
     elif what == 'files':
         folder = folder_of(rest[0])
         print(*sorted(inside(folder) if folder else []), sep='\n')

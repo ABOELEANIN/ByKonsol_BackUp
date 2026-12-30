@@ -1,6 +1,6 @@
 # Nightly encrypted backup of the database.
-# This repository is PUBLIC: anyone can download the files, so BACKUP_PASSPHRASE is their only protection.
-# Store nothing here that is not encrypted, and never print table contents or client output to the log.
+# The files go to the shared drive "MyLogistics backups" in Google Drive (drive.py), encrypted with BACKUP_PASSPHRASE.
+# This repository and its logs are PUBLIC: never print table contents or client output, and store no file here.
 #
 # Secrets: SUPABASE_DB_URL    session pooler address, port 5432
 #          BACKUP_PASSPHRASE  long random text, at least 24 characters; keep a copy outside GitHub
@@ -14,7 +14,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # stores and removes the releases
+  contents: read
+  id-token: write # GitHub vouches for this workflow at Google (drive.py)
   actions: write # only for the step "Keep the schedule on"
 
 concurrency:
@@ -22,7 +23,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  STORE: ${{ github.repository }}
   ITER: 2000000 # key derivation rounds: makes guessing the passphrase slow
   PG: /usr/lib/postgresql/17/bin
 
@@ -34,16 +34,17 @@ jobs:
     outputs:
       run: ${{ steps.check.outputs.run }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Is a backup needed?
         id: check
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           run=true
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
             since=$(date -u -d '8 hours ago' +%Y%m%d_%H%M)
-            last=$(gh api "repos/$STORE/releases?per_page=30" --jq '[.[].tag_name | select(test("^db-[0-9]{8}_[0-9]{4}$"))] | max // ""') || last=
+            last=$(python3 drive.py tags | tail -1) || last=
             if [[ "${last#db-}" > "$since" ]]; then run=false; echo "::notice::The backup ${last#db-} is less than 8 hours old, nothing to do"; fi
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
@@ -68,7 +69,7 @@ jobs:
           set -euo pipefail
           [ -n "$DB" ] || { echo "::error::The secret SUPABASE_DB_URL is missing"; exit 1; }
           [ -n "$PASS" ] || { echo "::error::The secret BACKUP_PASSPHRASE is missing"; exit 1; }
-          [ "${#PASS}" -ge 24 ] || { echo "::error::BACKUP_PASSPHRASE is too short for public files: use 24 characters or more"; exit 1; }
+          [ "${#PASS}" -ge 24 ] || { echo "::error::BACKUP_PASSPHRASE is too short: use 24 characters or more"; exit 1; }
 
       - name: Install the PostgreSQL 17 client
         run: |
@@ -106,25 +107,21 @@ jobs:
           tar -cz -C "$D" base | openssl enc -aes-256-cbc -pbkdf2 -iter "$ITER" -salt -pass env:PASS -out "base_$D.tgz.enc"
           rm -rf "$D" err.txt
 
-      - name: Store as a release
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Store in Google Drive
         run: |
           set -euo pipefail
           cd work
-          gh release create "db-$D" "bykonsol_$D.tgz.enc" "bykonsol_$D.tgz.enc.sha256" "base_$D.tgz.enc" --repo "$STORE" \
-            --title "Database backup $D UTC" --notes "Run $GITHUB_RUN_ID" > /dev/null
+          python3 ../drive.py put "db-$D" "bykonsol_$D.tgz.enc" "bykonsol_$D.tgz.enc.sha256" "base_$D.tgz.enc"
           rm -f ./*
 
       - name: Read it back and check it opens
         env:
           PASS: ${{ secrets.BACKUP_PASSPHRASE }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
           cd work
-          gh release download "db-$D" --repo "$STORE"
+          python3 ../drive.py get "db-$D" "bykonsol_$D.*"
           sha256sum --status -c "bykonsol_$D.tgz.enc.sha256"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -pass env:PASS -in "bykonsol_$D.tgz.enc" | tar -xz
           # Reads every row of the dump, so a cut or damaged file fails here.
@@ -147,20 +144,37 @@ jobs:
 
       # 14 days of backups, and for a year the first one of each month.
       - name: Remove old backups
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           day=$(date -u -d '14 days ago' +%Y%m%d)
           year=$(date -u -d '370 days ago' +%Y%m%d)
           last_month=
-          gh release list --repo "$STORE" --limit 1000 --json tagName --jq '.[].tagName' \
-            | { grep -E '^db-[0-9]{8}_[0-9]{4}$' || true; } | sort > tags.txt
+          python3 drive.py tidy
+          python3 drive.py tags > tags.txt
           while read -r tag; do
             date=${tag:3:8}
             first=false
             if [ "${date:0:6}" != "$last_month" ]; then first=true; last_month=${date:0:6}; fi
             if [ "$date" -ge "$day" ]; then continue; fi
             if $first && [ "$date" -ge "$year" ]; then continue; fi
-            gh release delete "$tag" --repo "$STORE" --yes --cleanup-tag < /dev/null
+            python3 drive.py drop "$tag" < /dev/null
           done < tags.txt
+
+      # From 40 GB on the owner gets an e-mail, at most one a week (audit.fn_backup_space in the database).
+      - name: Say how much space the backups use
+        env:
+          DB: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          set -euo pipefail
+          used=$(python3 drive.py used)
+          [[ "$used" =~ ^[0-9]+$ ]]
+          answer=$("$PG/psql" "$DB" -X -At -v ON_ERROR_STOP=1 -c "select audit.fn_backup_space($used)" 2> /dev/null) \
+            || { echo "::error::The space of the backups could not be told to the database"; exit 1; }
+          echo "::notice title=Space in Google Drive::$((used / 1024 / 1024)) MB, $answer"
+
+      # Once a day the files that people uploaded in the app, which are not part of the database.
+      - name: Copy the uploaded files
+        env:
+          DB: ${{ secrets.SUPABASE_DB_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: bash files-copy.sh

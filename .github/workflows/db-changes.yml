@@ -3,7 +3,7 @@
 # GitHub starts scheduled runs late or drops them, so each run starts the next one: its last job waits ten minutes in the environment
 # "ten-minutes" (Settings > Environments, wait timer 10; a waiting job uses no computer). The schedule only starts the chain again
 # when it broke. Without the wait timer nothing is chained and only the schedule is left.
-# This repository is PUBLIC: anyone can download the files, BACKUP_PASSPHRASE is their only protection. Never print contents.
+# The files go to the folder of the backup in Google Drive (drive.py). The log is PUBLIC: never print contents.
 #
 # Secrets: SUPABASE_DB_URL, BACKUP_PASSPHRASE (see db-backup.yml)
 name: Changes since the backup
@@ -14,7 +14,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # adds the file to the release of the backup
+  contents: read
+  id-token: write # GitHub vouches for this workflow at Google (drive.py)
   actions: write # starts a full backup when the structure changed
 
 concurrency:
@@ -59,9 +60,12 @@ jobs:
           [ "${#PASS}" -ge 24 ] || { echo "::error::BACKUP_PASSPHRASE is missing or too short"; exit 1; }
           full() { echo "::notice::$1: a full backup starts"; gh workflow run db-backup.yml --repo "$STORE" --ref main; exit 0; }
           mkdir -p work && cd work
-          D=$(gh api "repos/$STORE/releases?per_page=30" --jq '[.[].tag_name | select(test("^db-[0-9]{8}_[0-9]{4}$"))] | max // ""')
+          D=$(python3 ../drive.py tags | tail -1)
           D=${D#db-}
-          gh release download "db-$D" --repo "$STORE" --pattern "base_$D.tgz.enc" 2> /dev/null || full "The newest backup has no list to compare with"
+          [ -n "$D" ] || full "There is no backup yet"
+          python3 ../drive.py files "db-$D" > names.txt
+          grep -qx "base_$D.tgz.enc" names.txt || full "The newest backup has no list to compare with"
+          python3 ../drive.py get "db-$D" "base_$D.tgz.enc"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -pass env:PASS -in "base_$D.tgz.enc" | tar -xz
           code=0
           bash ../changes-take.sh take base changes || code=$?
@@ -69,11 +73,11 @@ jobs:
           [ "$code" = 0 ] || exit "$code"
           F="changes_$(date -u -d "$(cat changes/moment.txt)" +%Y%m%d_%H%M).tgz.enc"
           tar -cz changes | openssl enc -aes-256-cbc -pbkdf2 -iter "$ITER" -salt -pass env:PASS -out "$F"
-          gh release upload "db-$D" "$F" --repo "$STORE" --clobber
+          python3 ../drive.py put "db-$D" "$F"
           size=$(stat -c %s "$F")
           # Read back: a file that does not open is no copy.
           rm -rf changes "$F"
-          gh release download "db-$D" --repo "$STORE" --pattern "$F"
+          python3 ../drive.py get "db-$D" "$F"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -pass env:PASS -in "$F" | tar -xz
           [ ! -s changes/tables.txt ] || "$PG/pg_restore" -f /dev/null changes/tables.dump 2> /dev/null || { echo "::error::The stored copy cannot be read"; exit 1; }
           echo "::notice title=Changes stored::$(wc -l < changes/tables.txt) tables, $((size / 1024)) KB encrypted, read back and checked"
