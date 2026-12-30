@@ -89,6 +89,9 @@ run('tidy'); assert not [f for f in S['files'].values() if f['name'].startswith(
 run('drop', 'db-20261228_0100'); assert run('tags') == ['db-20261229_0100', 'db-20261230_0100']
 run('put', 'files-20261230_0200', 'one'); assert run('tags', 'files') == ['files-20261230_0200']
 assert run('tags') == ['db-20261229_0100', 'db-20261230_0100']  # a copy of the uploaded files is no backup of the database
+md5 = lambda t: hashlib.md5(t.encode()).hexdigest()
+db = next(f['id'] for f in S['files'].values() if f['name'] == 'db-20261230_0100')
+run('compare', db, md5('first'), md5('changed')); run('compare', db, md5('first'), md5('gone'), ok=False)
 run('drop', "x' or name='y", ok=False)
 env['DRIVE_TOKEN'] = 'wrong'; run('tags', ok=False)
 print('drive.py: everything as expected')

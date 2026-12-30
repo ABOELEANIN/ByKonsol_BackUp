@@ -8,6 +8,7 @@ and one per copy of the uploaded files, named files-YYYYMMDD_HHMM.
   drive.py get <tag> <pattern>...    downloads the files that match into the current folder
   drive.py drop <tag>                removes one backup for good
   drive.py tidy                      removes what was left half stored more than a day ago
+  drive.py compare <id> <md5>...     is there a file with each of these fingerprints in this folder and the folders in it?
   drive.py used                      bytes used by everything in the shared drive
 
 There is no key or password: GitHub vouches for this workflow and Google answers with a pass for one hour (google-setup.sh).
@@ -177,8 +178,24 @@ def tidy():
             drive('DELETE', '/drive/v3/files/' + f['id'])
 
 
+def compare(folder, *wanted):
+    if not re.fullmatch(r'[\w-]+', folder) or not all(re.fullmatch('[0-9a-f]{32}', w) for w in wanted):
+        fail('This is not the id of a folder with a list of fingerprints')
+    there, todo = [], [folder]
+    while todo:
+        for f in listed(f"'{todo.pop()}' in parents and trashed=false", 'id,mimeType,md5Checksum'):
+            if f.get('mimeType') == FOLDER:
+                todo.append(f['id'])
+            else:
+                there.append(f.get('md5Checksum'))
+    missing = [w for w in wanted if w not in there]
+    print(f'::notice title=Compared::{len(wanted) - len(missing)} of {len(wanted)} are there and the same, {len(there)} files in the folder')
+    if missing or not wanted:
+        fail(f'{len(missing)} files are missing or not the same')
+
+
 def main(args):
-    if not args or args[0] not in ('tags', 'files', 'put', 'get', 'drop', 'tidy', 'used'):
+    if not args or args[0] not in ('tags', 'files', 'put', 'get', 'drop', 'tidy', 'compare', 'used'):
         sys.exit(__doc__)
     with open(os.environ.get('DRIVE_CONF', os.path.join(HERE, 'drive.json'))) as f:
         CONF.update(json.load(f))
@@ -191,7 +208,7 @@ def main(args):
     elif what == 'used':
         print(sum(int(f.get('size', 0)) for f in listed(f"mimeType!='{FOLDER}'", 'size')))
     else:
-        {'put': put, 'get': get, 'drop': drop, 'tidy': tidy}[what](*rest)
+        {'put': put, 'get': get, 'drop': drop, 'tidy': tidy, 'compare': compare}[what](*rest)
 
 
 if __name__ == '__main__':
