@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write # GitHub vouches for this workflow at Google (drive.py)
 
 concurrency:
   group: restore-drill
@@ -55,15 +56,14 @@ jobs:
       - name: Get the newest backup and open it
         env:
           PASS: ${{ secrets.BACKUP_PASSPHRASE }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
           mkdir work && cd work
-          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '[.[].tag_name | select(test("^db-[0-9]{8}_[0-9]{4}$"))] | max')
+          tag=$(python3 ../drive.py tags | tail -1)
           D=${tag#db-}
           echo "D=$D" >> "$GITHUB_ENV"
-          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern "bykonsol_$D.*"
+          python3 ../drive.py get "$tag" "bykonsol_$D.*"
           sha256sum --status -c "bykonsol_$D.tgz.enc.sha256"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -pass env:PASS -in "bykonsol_$D.tgz.enc" | tar -xz
       - name: Restore and compare
@@ -72,14 +72,13 @@ jobs:
       - name: Bring it forward to the newest copy of the changes
         env:
           PASS: ${{ secrets.BACKUP_PASSPHRASE }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
           cd work
-          name=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/db-$D" --jq '[.assets[].name | select(test("^changes_[0-9]{8}_[0-9]{4}[.]tgz[.]enc$"))] | max // ""')
+          name=$(python3 ../drive.py files "db-$D" | { grep -E '^changes_[0-9]{8}_[0-9]{4}[.]tgz[.]enc$' || true; } | tail -1)
           [ -n "$name" ] || { echo "::error::There is no copy of the changes since the backup $D"; exit 1; }
-          gh release download "db-$D" --repo "$GITHUB_REPOSITORY" --pattern "$name"
+          python3 ../drive.py get "db-$D" "$name"
           openssl enc -d -aes-256-cbc -pbkdf2 -iter "$ITER" -pass env:PASS -in "$name" | tar -xz
           bash ../changes-apply.sh changes postgres
           minutes=$((($(date +%s) - $(date -d "$(cat changes/moment.txt)" +%s)) / 60))
